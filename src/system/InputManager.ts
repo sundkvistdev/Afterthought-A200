@@ -22,6 +22,11 @@ export class InputManager {
     this.keyStates.set(key, false);
   }
 
+  public sendKey(key: KeyCode) {
+    this.pressKey(key);
+    this.releaseKey(key);
+  }
+
   public isKeyDown(key: KeyCode): boolean {
     return this.keyStates.get(key) || false;
   }

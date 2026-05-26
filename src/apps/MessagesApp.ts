@@ -6,6 +6,7 @@
 import { Frame, Message } from '../system/types';
 import { FrameBuilder } from '../system/FrameBuilder';
 import { LAYOUT, FONTS, COLORS } from '../system/Theme';
+import { MarkupEngine } from '../system/MarkupEngine';
 
 export const MessagesApp: Record<string, Frame> = {
   MSG_MENU: FrameBuilder.createList('MSG_MENU', 'MESSAGES', ['1 Write New', '2 Inbox', '3 Outbox'], (idx, os) => {
@@ -76,9 +77,15 @@ export const MessagesApp: Record<string, Frame> = {
       return false;
     },
     render: (renderer, state, os) => {
-      renderer.drawRect(LAYOUT.PADDING_X, 20, LAYOUT.SCREEN_WIDTH - LAYOUT.PADDING_X * 2, 120, COLORS.white);
-      const layout = renderer.computeTextLayout(os.currentComposerText + "_", LAYOUT.SCREEN_WIDTH - LAYOUT.PADDING_X * 2 - 8);
-      renderer.drawTextLayout(layout, LAYOUT.PADDING_X + 4, 35);
+      const text = os.currentComposerText + "_";
+      const markup = `
+        <box direction="COLUMN" width="128" height="128" color="bg" padding="4">
+          <box direction="COLUMN" flex="1" width="120" color="white" border="active" padding="6">
+            <text size="normal" color="black" wrap="word">${text}</text>
+          </box>
+        </box>
+      `;
+      MarkupEngine.renderMarkup(markup, renderer);
     }
   },
 
@@ -89,19 +96,21 @@ export const MessagesApp: Record<string, Frame> = {
     render: (renderer, state, os) => {
       const msg = state.data?.message as Message;
       if (!msg) return;
+      
       const fromText = `From: ${msg.from || msg.to}`;
-      const fromLayout = renderer.computeTextLayout(fromText, LAYOUT.SCREEN_WIDTH - LAYOUT.PADDING_X * 2, FONTS.SIZE_SMALL, FONTS.SANS, 12, true);
-      renderer.drawTextLayout(fromLayout, LAYOUT.PADDING_X, 20, COLORS.active, FONTS.SIZE_SMALL, FONTS.SANS, true);
       
-      renderer.drawRect(LAYOUT.PADDING_X, 35, LAYOUT.SCREEN_WIDTH - LAYOUT.PADDING_X * 2, 105, COLORS.white);
-      
-      const layout = renderer.computeTextLayout(msg.text, LAYOUT.SCREEN_WIDTH - LAYOUT.PADDING_X * 2 - 8);
-      
-      renderer.setClip(LAYOUT.PADDING_X, 35, LAYOUT.SCREEN_WIDTH - LAYOUT.PADDING_X * 2, 105);
-      renderer.drawTextLayout(layout, LAYOUT.PADDING_X + 4, 45 - state.scrollY);
-      renderer.clearClip();
-      
-      renderer.drawScrollbar(LAYOUT.SCREEN_WIDTH - LAYOUT.PADDING_X - 2, 35, 2, 105, layout.totalHeight, 105, state.scrollY);
+      const markup = `
+        <box direction="COLUMN" width="128" height="128" color="bg" padding="0">
+          <box direction="ROW" width="128" height="16" padding-left="6" align="CENTER" color="#eaeaea">
+            <icon name="USER" size="10" color="active" />
+            <text size="small" color="active" weight="bold" margin-left="4">${fromText}</text>
+          </box>
+          <box direction="COLUMN" margin="4" width="120" flex="1" color="white" padding="6" border="#dddddd">
+            <text size="normal" color="text" wrap="word" emphasis="italic">${msg.text}</text>
+          </box>
+        </box>
+      `;
+      MarkupEngine.renderMarkup(markup, renderer);
     },
     onKey: (key, os) => {
       const state = os.getFrameState('MSG_DETAIL');
@@ -117,3 +126,4 @@ export const MessagesApp: Record<string, Frame> = {
     }
   }
 };
+

@@ -10,6 +10,7 @@ import { TextLayout } from './TextEngine';
 import { SoundEngine, TONES } from './SoundEngine';
 import { SVG_ICONS } from './IconManager';
 import { SettingsEngine } from './SettingsEngine';
+import { MarkupEngine } from './MarkupEngine';
 import { 
   PowerState, 
   Message, 
@@ -23,6 +24,7 @@ import {
 import { SystemApp } from '../apps/SystemApp';
 import { MessagesApp } from '../apps/MessagesApp';
 import { SettingsApp } from '../apps/SettingsApp';
+import { VirtualAppEngine } from './VirtualAppEngine';
 
 export class OS {
   private powerState: PowerState = 'OFF';
@@ -64,49 +66,126 @@ export class OS {
       ...MessagesApp,
       ...SettingsApp
     };
+    VirtualAppEngine.compileVirtualFrames(this);
+  }
+
+  public getAppsList(): string[] {
+    const list = ['Messages', 'Settings', 'Diagnostics'];
+    const customApps = Object.values(VirtualAppEngine.getApps()).filter(a => !['MESSAGES', 'SETTINGS', 'DIAGNOSTICS'].includes(a.id));
+    customApps.forEach(a => list.push(a.displayName));
+    return list;
+  }
+
+  public launchAppByName(name: string) {
+    if (name === 'Messages') {
+      this.pushFrame('VIRT__MESSAGES__MSG_MENU');
+    } else if (name === 'Settings') {
+      this.pushFrame('VIRT__SETTINGS__SET_MENU');
+    } else if (name === 'Diagnostics') {
+      this.pushFrame('VIRT__DIAGNOSTICS__DIAG_MENU');
+    } else {
+      const app = Object.values(VirtualAppEngine.getApps()).find(a => a.displayName === name);
+      if (app) {
+        this.pushFrame(`VIRT__${app.id}__${app.initialObjectId}`);
+      }
+    }
   }
 
   public getInbox() { return this.inbox; }
   public getOutbox() { return this.outbox; }
+
+  public getClockTime(): string {
+    return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
+  public getSignalBars(): number {
+    return 4;
+  }
+
+  public get activeFrameId(): string {
+    return this.navigationStack[this.navigationStack.length - 1];
+  }
+
+  public get activeFrame(): Frame | undefined {
+    return this.frames[this.activeFrameId];
+  }
+
+  public getInputManager() {
+    return this.input;
+  }
+
   public decrementUnread() { this.unreadMessages = Math.max(0, this.unreadMessages - 1); }
   public addSentMessage(msg: Message) { this.outbox.unshift(msg); }
   public clearInbox() { this.inbox = []; this.unreadMessages = 0; }
   public clearOutbox() { this.outbox = []; }
 
   public renderList(renderer: Renderer, items: string[], selectedIndex: number, scrollY: number = 0, type: 'normal' | 'radio' | 'check' = 'normal', radioSelected: number = -1, checkedIndices?: Set<number>) {
-    const viewportHeight = LAYOUT.SCREEN_HEIGHT - LAYOUT.HEADER_HEIGHT - LAYOUT.FOOTER_HEIGHT;
-    const totalHeight = items.length * LAYOUT.MENU_ITEM_HEIGHT;
+    const viewportHeight = LAYOUT.SCREEN_HEIGHT - LAYOUT.HEADER_HEIGHT - LAYOUT.FOOTER_HEIGHT; // 128
+    const itemHeight = LAYOUT.MENU_ITEM_HEIGHT; // 20
     
-    renderer.setClip(0, LAYOUT.HEADER_HEIGHT, LAYOUT.SCREEN_WIDTH, viewportHeight);
+    let markupItems = '';
     
     items.forEach((item, i) => {
-      const y = LAYOUT.HEADER_HEIGHT + (i * LAYOUT.MENU_ITEM_HEIGHT) - scrollY;
-      const textY = y + (LAYOUT.MENU_ITEM_HEIGHT - parseInt(FONTS.SIZE_NORMAL)) / 2;
-      
-      if (i === selectedIndex) {
-        renderer.drawRect(0, y, LAYOUT.SCREEN_WIDTH, LAYOUT.MENU_ITEM_HEIGHT, COLORS.active);
-        const layout = renderer.computeTextLayout(item, LAYOUT.SCREEN_WIDTH - LAYOUT.MENU_ITEM_PADDING * 2 - 20, FONTS.SIZE_NORMAL, FONTS.SANS, 14, true);
-        renderer.drawTextLayout(layout, LAYOUT.MENU_ITEM_PADDING, textY, COLORS.white, FONTS.SIZE_NORMAL, FONTS.SANS, true);
-      } else {
-        const layout = renderer.computeTextLayout(item, LAYOUT.SCREEN_WIDTH - LAYOUT.MENU_ITEM_PADDING * 2 - 20, FONTS.SIZE_NORMAL, FONTS.SANS, 14, false);
-        renderer.drawTextLayout(layout, LAYOUT.MENU_ITEM_PADDING, textY, COLORS.text, FONTS.SIZE_NORMAL, FONTS.SANS, false);
+      const itemY = (i * itemHeight) - scrollY;
+      // Skip offscreen items to optimize layout traversal and text calculations
+      if (itemY <= -itemHeight || itemY >= viewportHeight) {
+        return;
       }
-
+      
+      const isSelected = i === selectedIndex;
+      const bgColor = isSelected ? COLORS.active : 'transparent';
+      const textColor = isSelected ? COLORS.white : COLORS.text;
+      const weight = isSelected ? 'bold' : 'normal';
+      
+      let rightIndicator = '';
       if (type === 'radio') {
-        const isSelected = i === radioSelected;
-        renderer.drawRect(LAYOUT.SCREEN_WIDTH - 15, y + 5, 10, 10, isSelected ? COLORS.white : 'rgba(0,0,0,0.2)');
-        if (isSelected) renderer.drawRect(LAYOUT.SCREEN_WIDTH - 13, y + 7, 6, 6, COLORS.active);
+        const isRadioActive = i === radioSelected;
+        const stateColor = isSelected ? 'white' : 'active';
+        rightIndicator = `
+          <radio size="8" state="${isRadioActive ? 'ON' : 'OFF'}" color="${stateColor}" />
+        `;
       } else if (type === 'check') {
         const isChecked = checkedIndices?.has(i);
-        renderer.drawRect(LAYOUT.SCREEN_WIDTH - 15, y + 5, 10, 10, isChecked ? COLORS.active : 'rgba(0,0,0,0.2)');
-        if (isChecked) {
-          renderer.drawRect(LAYOUT.SCREEN_WIDTH - 13, y + 7, 6, 6, COLORS.white);
-        }
+        const stateColor = isSelected ? 'white' : 'active';
+        rightIndicator = `
+          <checkbox size="8" state="${isChecked ? 'ON' : 'OFF'}" color="${stateColor}" />
+        `;
       }
+      
+      const itemPaddingRight = rightIndicator ? 14 : 6;
+      
+      markupItems += `
+        <box x="0" y="${itemY}" width="128" height="${itemHeight}" color="${bgColor}" direction="ROW" align="CENTER" justify="INBETWEEN" padding-left="6" padding-right="${itemPaddingRight}">
+          <text color="${textColor}" weight="${weight}" size="normal" wrap="ellipsis" width="${128 - 12 - (rightIndicator ? 14 : 0)}">${item}</text>
+          ${rightIndicator}
+        </box>
+      `;
     });
-    
+
+    const totalHeight = items.length * itemHeight;
+    let scrollbarMarkup = '';
+    if (totalHeight > viewportHeight) {
+      const h = viewportHeight;
+      const barHeight = Math.max(4, (viewportHeight / totalHeight) * h);
+      const barY = (scrollY / (totalHeight - viewportHeight)) * (h - barHeight);
+      
+      scrollbarMarkup = `
+        <box x="126" y="0" width="2" height="${viewportHeight}" color="rgba(0,0,0,0.05)">
+          <rect x="0" y="${Math.round(barY)}" width="2" height="${Math.round(barHeight)}" color="rgba(0,0,0,0.3)" />
+        </box>
+      `;
+    }
+
+    const fullMarkup = `
+      <box direction="COLUMN" width="128" height="128" color="bg" padding="0">
+        ${markupItems}
+        ${scrollbarMarkup}
+      </box>
+    `;
+
+    renderer.setClip(0, LAYOUT.HEADER_HEIGHT, LAYOUT.SCREEN_WIDTH, viewportHeight);
+    MarkupEngine.renderMarkup(fullMarkup, renderer);
     renderer.clearClip();
-    renderer.drawScrollbar(LAYOUT.SCREEN_WIDTH - 2, LAYOUT.HEADER_HEIGHT, 2, viewportHeight, totalHeight, viewportHeight, scrollY);
   }
 
   public updateScroll(id: string, itemsCount: number) {
@@ -229,7 +308,7 @@ export class OS {
     }
   }
 
-  private receiveMessage() {
+  public receiveMessage() {
     const texts = [
       "Hey, check out how this text wraps now!",
       "This is a longer message intended to test the automatic text wrapping capability of the Samsoft Afterthought A200 system.",
@@ -369,59 +448,82 @@ export class OS {
     this.sound.stop();
   }
 
+  private isRendering = false;
+
   public debugForceRender() {
+    if (this.isRendering) return;
     this.render();
   }
 
   public render() {
-    if (this.powerState === 'OFF') {
-      this.renderer.drawRect(0, 0, LAYOUT.SCREEN_WIDTH, LAYOUT.SCREEN_HEIGHT, COLORS.black);
-      this.renderer.drawRect(0, 0, 1, 1, Date.now() % 1000 < 500 ? COLORS.heartbeatOff : COLORS.black);
-      
-      if (this.endKeyStartTime !== null) {
-        const holdDuration = Date.now() - this.endKeyStartTime;
-        if (holdDuration > 300) {
-          const alpha = Math.min(0.5, (holdDuration - 300) / 1000);
-          const layout = this.renderer.computeTextLayout("POWERING ON...", 100, FONTS.SIZE_SMALL, FONTS.SANS, 12, true);
-          this.renderer.drawTextLayout(layout, 30, 85, `rgba(255,255,255,${alpha})`, FONTS.SIZE_SMALL, FONTS.SANS, true);
+    if (this.isRendering) return;
+    this.isRendering = true;
+    try {
+      if (this.powerState === 'OFF') {
+        this.renderer.drawRect(0, 0, LAYOUT.SCREEN_WIDTH, LAYOUT.SCREEN_HEIGHT, COLORS.black);
+        this.renderer.drawRect(0, 0, 1, 1, Date.now() % 1000 < 500 ? COLORS.heartbeatOff : COLORS.black);
+        
+        if (this.endKeyStartTime !== null) {
+          const holdDuration = Date.now() - this.endKeyStartTime;
+          if (holdDuration > 300) {
+            const alpha = Math.min(0.5, (holdDuration - 300) / 1000);
+            const layout = this.renderer.computeTextLayout("POWERING ON...", 100, FONTS.SIZE_SMALL, FONTS.SANS, 12, true);
+            this.renderer.drawTextLayout(layout, 30, 85, `rgba(255,255,255,${alpha})`, FONTS.SIZE_SMALL, FONTS.SANS, true);
+          }
         }
+        return;
       }
-      return;
-    }
 
-    if (this.powerState === 'BOOTING') {
-      this.renderBoot();
-      return;
-    }
+      if (this.powerState === 'BOOTING') {
+        this.renderBoot();
+        return;
+      }
 
-    this.renderer.clear();
-    this.renderer.drawRect(1, 1, LAYOUT.SCREEN_WIDTH - 2, LAYOUT.SCREEN_HEIGHT - 2, COLORS.bg);
-    
-    this.renderer.drawRect(LAYOUT.SCREEN_WIDTH - 8, 2, 4, 4, Date.now() % 1000 < 500 ? COLORS.heartbeatOn : COLORS.heartbeatOff);
-    
-    const currentFrameId = this.navigationStack[this.navigationStack.length - 1];
-    const frame = this.frames[currentFrameId];
-    const state = this.getFrameState(currentFrameId);
+      this.renderer.clear();
+      this.renderer.drawRect(1, 1, LAYOUT.SCREEN_WIDTH - 2, LAYOUT.SCREEN_HEIGHT - 2, COLORS.bg);
+      
+      this.renderer.drawRect(LAYOUT.SCREEN_WIDTH - 8, 2, 4, 4, Date.now() % 1000 < 500 ? COLORS.heartbeatOn : COLORS.heartbeatOff);
+      
+      const currentFrameId = this.navigationStack[this.navigationStack.length - 1];
+      const frame = this.frames[currentFrameId];
+      const state = this.getFrameState(currentFrameId);
 
-    if (frame) {
-      frame.render(this.renderer, state, this);
+      if (frame) {
+        frame.render(this.renderer, state, this);
+      }
+      
+      this.renderer.drawHeader(frame?.displayName || "ERROR", this.unreadMessages > 0);
+      this.renderer.drawSoftKeys(frame?.softKeys.left || "", frame?.softKeys.right || "");
+    } finally {
+      this.isRendering = false;
     }
-    
-    this.renderer.drawHeader(frame?.displayName || "ERROR", this.unreadMessages > 0);
-    this.renderer.drawSoftKeys(frame?.softKeys.left || "", frame?.softKeys.right || "");
   }
 
   private renderBoot() {
-    this.renderer.drawRect(0, 0, LAYOUT.SCREEN_WIDTH, LAYOUT.SCREEN_HEIGHT, COLORS.white);
     if (this.bootLogo) {
       this.renderer.drawImage(this.bootLogo, 0, 0, LAYOUT.SCREEN_WIDTH, LAYOUT.SCREEN_HEIGHT);
+      const progress = Math.min(1, this.bootProgress / 2000);
+      this.renderer.drawRect(14, 140, 100, 4, "#eee");
+      this.renderer.drawRect(14, 140, 100 * progress, 4, COLORS.active);
     } else {
-      const layout = this.renderer.computeTextLayout("SAMSOFT", 100, FONTS.SIZE_LARGE, FONTS.SANS, 20, true);
-      this.renderer.drawTextLayout(layout, 40, 85, COLORS.black, FONTS.SIZE_LARGE, FONTS.SANS, true);
+      const progress = Math.min(100, Math.round((this.bootProgress / 2000) * 100));
+      const markup = `
+        <box x="0" y="-16" width="128" height="160" color="white" direction="COLUMN" align="CENTER" justify="CENTER">
+          <box direction="COLUMN" align="CENTER" gap="2" margin-top="40">
+            <text size="large" color="black" weight="bold">SAMSOFT</text>
+            <text size="tiny" color="rgba(0,0,0,0.4)">SYSTEM BOOT</text>
+          </box>
+          
+          <box direction="COLUMN" align="CENTER" gap="4" margin-top="24" width="128">
+            <!-- Progress bar container -->
+            <box width="100" height="4" color="#eeeeee" direction="ROW" align="START">
+              <rect width="${progress}" height="4" color="active" />
+            </box>
+            <text size="tiny" color="rgba(0,0,0,0.5)">${progress}%</text>
+          </box>
+        </box>
+      `;
+      MarkupEngine.renderMarkup(markup, this.renderer);
     }
-    
-    const progress = Math.min(1, this.bootProgress / 2000);
-    this.renderer.drawRect(14, 140, 100, 4, "#eee");
-    this.renderer.drawRect(14, 140, 100 * progress, 4, COLORS.active);
   }
 }

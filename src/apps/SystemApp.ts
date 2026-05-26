@@ -7,6 +7,8 @@ import { Frame, Notification } from '../system/types';
 import { FrameBuilder } from '../system/FrameBuilder';
 import { LAYOUT, FONTS, COLORS } from '../system/Theme';
 import { TONES } from '../system/SoundEngine';
+import { MarkupEngine } from '../system/MarkupEngine';
+import { VirtualAppEngine } from '../system/VirtualAppEngine';
 
 export const SystemApp: Record<string, Frame> = {
   IDLE: {
@@ -15,52 +17,43 @@ export const SystemApp: Record<string, Frame> = {
     softKeys: { left: 'Menu', right: 'Names' },
     onEnter: (state, os) => {
       os.checkNotifications();
+      const currentFrameId = os.dialedNumber ? 'VIRT__SYSTEM_CORE__DIALER' : 'VIRT__SYSTEM_CORE__HOME';
+      VirtualAppEngine.enterFrame(currentFrameId, state, os);
+    },
+    onLeave: (state, os) => {
+      const currentFrameId = os.dialedNumber ? 'VIRT__SYSTEM_CORE__DIALER' : 'VIRT__SYSTEM_CORE__HOME';
+      VirtualAppEngine.leaveFrame(currentFrameId, state, os);
     },
     onKey: (key, os) => {
-      if (key === 'SOFT_L') {
-        os.pushFrame('MAIN_MENU');
-        return true;
+      const currentFrameId = os.dialedNumber ? 'VIRT__SYSTEM_CORE__DIALER' : 'VIRT__SYSTEM_CORE__HOME';
+      const state = os.getFrameState('IDLE');
+      
+      const session = VirtualAppEngine.activeSessions[currentFrameId];
+      if (!session) {
+        VirtualAppEngine.enterFrame(currentFrameId, state, os);
       }
-      if (key === '1') {
-        os.triggerSMS();
-        return true;
+      
+      const handled = VirtualAppEngine.handleFrameKey(currentFrameId, key, os);
+      
+      const updatedSession = VirtualAppEngine.activeSessions[currentFrameId];
+      if (updatedSession) {
+        os.frames.IDLE.softKeys = updatedSession.appBridge.softKeys || { left: '', right: '' };
       }
-      if (!isNaN(Number(key))) {
-        os.dialedNumber += key;
-        return true;
-      }
-      if (key === 'SOFT_R') {
-        if (os.dialedNumber) {
-          os.dialedNumber = os.dialedNumber.slice(0, -1);
-        } else {
-          // Names menu would go here
-        }
-        return true;
-      }
-      return false;
+      return handled;
     },
     render: (renderer, state, os) => {
-      renderer.drawRect(0, LAYOUT.HEADER_HEIGHT, LAYOUT.SCREEN_WIDTH, LAYOUT.SCREEN_HEIGHT - LAYOUT.HEADER_HEIGHT - LAYOUT.FOOTER_HEIGHT, "#87ceeb");
+      const currentFrameId = os.dialedNumber ? 'VIRT__SYSTEM_CORE__DIALER' : 'VIRT__SYSTEM_CORE__HOME';
       
-      if (os.smsCountdown > 0) {
-        const smsText = `SMS IN: ${os.smsCountdown}s`;
-        const layout = renderer.computeTextLayout(smsText, LAYOUT.SCREEN_WIDTH - 40, FONTS.SIZE_SMALL, FONTS.SANS, 12, true);
-        renderer.drawTextLayout(layout, 35, 120, COLORS.white, FONTS.SIZE_SMALL, FONTS.SANS, true);
+      const session = VirtualAppEngine.activeSessions[currentFrameId];
+      if (!session) {
+        VirtualAppEngine.enterFrame(currentFrameId, state, os);
       }
       
-      if (os.dialedNumber) {
-        renderer.drawRect(LAYOUT.PADDING_X, 30, LAYOUT.SCREEN_WIDTH - LAYOUT.PADDING_X * 2, 60, COLORS.white);
-        const layout = renderer.computeTextLayout(os.dialedNumber, LAYOUT.SCREEN_WIDTH - LAYOUT.PADDING_X * 2 - 8, FONTS.SIZE_XLARGE, FONTS.SANS, 24, true);
-        renderer.drawTextLayout(layout, LAYOUT.PADDING_X + 4, 50, COLORS.black, FONTS.SIZE_XLARGE, FONTS.SANS, true);
-        os.frames.IDLE.softKeys = { left: 'Options', right: 'Clear' };
-      } else {
-        const brandLayout = renderer.computeTextLayout("Samsoft", 100, FONTS.SIZE_SMALL, FONTS.SANS, 12, true);
-        renderer.drawTextLayout(brandLayout, 40, 40, "rgba(0,0,0,0.5)", FONTS.SIZE_SMALL, FONTS.SANS, true);
-        
-        const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        const timeLayout = renderer.computeTextLayout(time, LAYOUT.SCREEN_WIDTH - 20, FONTS.SIZE_XXLARGE, FONTS.SANS, 32, true);
-        renderer.drawTextLayout(timeLayout, 26, 75, COLORS.black, FONTS.SIZE_XXLARGE, FONTS.SANS, true);
-        os.frames.IDLE.softKeys = { left: 'Menu', right: 'Names' };
+      VirtualAppEngine.renderFrame(currentFrameId, renderer, state, os);
+      
+      const updatedSession = VirtualAppEngine.activeSessions[currentFrameId];
+      if (updatedSession) {
+        os.frames.IDLE.softKeys = updatedSession.appBridge.softKeys || { left: '', right: '' };
       }
     }
   },
@@ -86,6 +79,17 @@ export const SystemApp: Record<string, Frame> = {
           os.popFrame();
         }, note.timeout);
       }
+
+      VirtualAppEngine.enterFrame('VIRT__SYSTEM_CORE__NOTIFICATION', state, os);
+      
+      const session = VirtualAppEngine.activeSessions['VIRT__SYSTEM_CORE__NOTIFICATION'];
+      if (session) {
+        session.appBridge.state = {
+          onAction: (btn: 'left' | 'right') => {
+            if (note.onAction) note.onAction(btn);
+          }
+        };
+      }
     },
     onLeave: (state, os) => {
       os.sound.stop();
@@ -94,43 +98,74 @@ export const SystemApp: Record<string, Frame> = {
         clearTimeout(os.notificationTimeout);
         os.notificationTimeout = null;
       }
+      VirtualAppEngine.leaveFrame('VIRT__SYSTEM_CORE__NOTIFICATION', state, os);
     },
     onKey: (key, os) => {
-      if (!os.currentNotification) return false;
+      const handled = VirtualAppEngine.handleFrameKey('VIRT__SYSTEM_CORE__NOTIFICATION', key, os);
+      return handled;
+    },
+    render: (renderer, state, os) => {
+      const session = VirtualAppEngine.activeSessions['VIRT__SYSTEM_CORE__NOTIFICATION'];
+      if (!session) {
+        VirtualAppEngine.enterFrame('VIRT__SYSTEM_CORE__NOTIFICATION', state, os);
+        const note = state.data as Notification;
+        if (note) {
+          const s = VirtualAppEngine.activeSessions['VIRT__SYSTEM_CORE__NOTIFICATION'];
+          if (s) {
+            s.appBridge.state = {
+              onAction: (btn: 'left' | 'right') => {
+                if (note.onAction) note.onAction(btn);
+              }
+            };
+          }
+        }
+      }
+      
+      VirtualAppEngine.renderFrame('VIRT__SYSTEM_CORE__NOTIFICATION', renderer, state, os);
+    }
+  },
+
+  MAIN_MENU: {
+    id: 'MAIN_MENU',
+    displayName: 'MENU',
+    softKeys: { left: 'Select', right: 'Back' },
+    onKey: (key, os) => {
+      const state = os.getFrameState('MAIN_MENU');
+      const apps = os.getAppsList();
+      if (key === 'UP') {
+        state.selectedIndex = (state.selectedIndex - 1 + apps.length) % apps.length;
+        os.updateScroll('MAIN_MENU', apps.length);
+        os.sound.beep();
+        return true;
+      }
+      if (key === 'DOWN') {
+        state.selectedIndex = (state.selectedIndex + 1) % apps.length;
+        os.updateScroll('MAIN_MENU', apps.length);
+        os.sound.beep();
+        return true;
+      }
       if (key === 'SOFT_L') {
-        os.currentNotification.onAction('left');
-        os.popFrame();
+        const name = apps[state.selectedIndex];
+        os.launchAppByName(name);
         return true;
       }
       if (key === 'SOFT_R') {
-        os.currentNotification.onAction('right');
         os.popFrame();
+        return true;
+      }
+      const num = parseInt(key);
+      if (!isNaN(num) && num >= 1 && num <= apps.length) {
+        const name = apps[num - 1];
+        os.launchAppByName(name);
         return true;
       }
       return false;
     },
     render: (renderer, state, os) => {
-      const note = state.data as Notification;
-      if (!note) return;
-
-      renderer.drawRect(LAYOUT.PADDING_X, 20, LAYOUT.SCREEN_WIDTH - LAYOUT.PADDING_X * 2, 120, COLORS.white);
-      
-      const icon = note.icon || (note.type === 'call' ? 'PHONE' : note.type === 'error' ? 'BUG' : note.type === 'message' ? 'ENVELOPE' : 'SETTINGS');
-      renderer.drawIcon(icon, LAYOUT.PADDING_X + 4, 24, COLORS.active, 16);
-      
-      const headerLayout = renderer.computeTextLayout(note.header, LAYOUT.SCREEN_WIDTH - LAYOUT.PADDING_X * 2 - 28, FONTS.SIZE_NORMAL, FONTS.SANS, 14, true);
-      renderer.drawTextLayout(headerLayout, LAYOUT.PADDING_X + 24, 24, COLORS.black, FONTS.SIZE_NORMAL, FONTS.SANS, true);
-      
-      const bodyLayout = renderer.computeTextLayout(note.body, LAYOUT.SCREEN_WIDTH - LAYOUT.PADDING_X * 2 - 8, FONTS.SIZE_SMALL, FONTS.SANS, 12, false);
-      renderer.drawTextLayout(bodyLayout, LAYOUT.PADDING_X + 4, 45, COLORS.text, FONTS.SIZE_SMALL, FONTS.SANS, false);
+      const apps = os.getAppsList();
+      os.renderList(renderer, apps.map((app, i) => `${i+1} ${app}`), state.selectedIndex, state.scrollY);
     }
   },
-
-  MAIN_MENU: FrameBuilder.createList('MAIN_MENU', 'MENU', ['Messages', 'Settings', 'Debug'], (idx, os) => {
-    if (idx === 0) os.pushFrame('MSG_MENU');
-    if (idx === 1) os.pushFrame('SET_MENU');
-    if (idx === 2) os.pushFrame('DEBUG_MENU');
-  }),
 
   SAVE_CONFIRM: {
     id: 'SAVE_CONFIRM',
